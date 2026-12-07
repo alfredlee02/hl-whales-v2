@@ -53,7 +53,7 @@
   .ctl select{background:#1c2029;color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:4px 8px;font-size:12px}
   .ladder{overflow-x:auto;margin-bottom:14px}
   .ladder svg{display:block;width:100%;height:auto;min-width:660px}
-  .ladder.hmode svg{min-width:340px}
+  .ladder.hmode svg{min-width:380px}
   .dist{overflow-x:auto}
   .dist svg{display:block;width:100%;height:auto;min-width:520px}
   .ladder text,.dist text{font-variant-numeric:tabular-nums}
@@ -132,7 +132,7 @@
     </div>
     <div class="ladder" id="ladder"></div>
     <div class="dist" id="dist"></div>
-    <div class="foot">每行 = 一個倉位；圓點 = 佢嘅<b>清算價</b>（大細 ∝ √名目，綠 = 多、紅 = 空）；黃色虛線 = 現價。距離 = 不利方向要郁幾多 % 先到清算價（負數 = 已達/超越估計）。<br>
+    <div class="foot">主圖：每條橫線／圓點 = 一個倉位嘅<b>清算價</b>（線長同圓點大細 ∝ √名目，綠 = 多、紅 = 空）；黃色虛線 = 現價。橫向右側幼條 = 同價位附近名目聚合（輔助密度，唔係全市場估算）。距離 = 不利方向要郁幾多 % 先到清算價（負數 = 已達/超越估計）。<br>
       資料源：300 名單 + aggregator 最大倉位（按地址去重）；top-12 有 live 覆蓋。</div>
   </div>
 
@@ -477,7 +477,7 @@ function renderLadderV(){
   s+=`</svg>`;
   box.innerHTML=s;
 }
-/* 橫向版：價格放 y 軸，每個倉位一條橫 bar（長度 ∝ 名目），現價一條橫虛線 */
+/* 橫向版：價格放 y 軸，每個倉位一條橫 lollipop（長度 ∝ 名目），現價一條橫虛線；右側加幼價位密度輔助 */
 function renderLadderH(){
   const box=document.getElementById("ladder"); if(!box) return;
   box.className="ladder hmode";
@@ -485,7 +485,7 @@ function renderLadderH(){
   const lim=+(document.getElementById("ladLimit")||{value:30}).value;
   const note=document.getElementById("ladNote");
   const dist=document.getElementById("dist");
-  if(note) note.textContent="符合 "+rows.length+" 條 · 顯示最接近清算 "+Math.min(lim,rows.length)+" 條（橫向：價格放 y 軸）";
+  if(note) note.textContent="符合 "+rows.length+" 條 · 顯示最接近清算 "+Math.min(lim,rows.length)+" 條（橫向：逐倉 + 幼密度）";
   if(!rows.length){
     box.innerHTML='<div class="dim" style="padding:10px 0">冇符合條件嘅倉位（試下放寬篩選）</div>';
     if(dist) dist.innerHTML="";
@@ -495,41 +495,88 @@ function renderLadderH(){
   const mark=show[0].mark;
   let hi=Math.max(mark,...show.map(r=>r.liq)), lo=Math.min(mark,...show.map(r=>r.liq));
   const pad=((hi-lo)*0.06)||1; hi+=pad; lo-=pad;
-  const VW=470,PL=58,PR=300,PT=26,PB=20;
-  const VH=Math.max(300,Math.min(720,70+show.length*15));
+  const PROF=34; /* 右側幼密度條寬 */
+  const VW=510,PL=58,PR=300,PT=34,PB=22;
+  const LABX=PR+PROF+18;
+  const VH=Math.max(360,Math.min(780,90+show.length*16));
   const y=v=>PT+(hi-v)/(hi-lo)*(VH-PT-PB);
   const maxN=Math.max(...show.map(r=>r.notional))||1;
   const x=v=>PL+(v/maxN)*(PR-PL);
   const my=y(mark);
+  /* 幼價位桶：目標約 2.5–3.5px 高，範圍大時自動加闊桶，唔用固定 $2000 */
+  const plotH=VH-PT-PB;
+  const nBuckets=Math.max(24,Math.min(140,Math.round(plotH/2.8)));
+  const bw=(hi-lo)/nBuckets;
+  const buckets=Array.from({length:nBuckets},()=>({long:0,short:0}));
+  for(const r of show){
+    let i=Math.floor((r.liq-lo)/bw);
+    if(i<0) i=0; if(i>=nBuckets) i=nBuckets-1;
+    if(r.side==="long") buckets[i].long+=r.notional; else buckets[i].short+=r.notional;
+  }
+  const maxB=Math.max(1,...buckets.map(b=>b.long+b.short));
+  /* 近價重疊：同價附近微移 y，等圓點唔完全疊死（最多 ±3.5px，唔扭曲讀價） */
+  const byLiq=show.slice().sort((a,b)=>a.liq-b.liq||b.notional-a.notional);
+  const yJitter=new Map();
+  for(let i=0;i<byLiq.length;i++){
+    let rank=0;
+    for(let k=i-1;k>=0;k--){
+      if(Math.abs(byLiq[i].liq-byLiq[k].liq)/Math.max(mark,1)<0.0007) rank++;
+      else break;
+    }
+    const sign=rank%2===0?1:-1;
+    const mag=Math.ceil(rank/2)*2.2;
+    yJitter.set(byLiq[i].addr+"|"+byLiq[i].liq, sign*Math.min(3.5,mag));
+  }
   let s=`<svg viewBox="0 0 ${VW} ${VH}" role="img" aria-label="BTC 清算價格梯（橫向），現價 $${n(mark,0)}">`;
   s+=`<text x="${PL}" y="14" class="lg-h">BTC 清算價格梯（橫向）· 現價 $${n(mark,0)}</text>`;
+  s+=`<text x="${PL}" y="26" class="lg-s">逐倉 lollipop · 右側幼條 = 名目聚合（唔係全市場）</text>`;
+  /* 淡格線（令空白價位睇落係刻度，唔似斷圖） */
+  for(let i=0;i<=5;i++){
+    const v=lo+(hi-lo)*i/5;
+    s+=`<line x1="${PL}" x2="${PR}" y1="${y(v)}" y2="${y(v)}" stroke="#1b1f27" stroke-width="1"/>`;
+  }
   for(let i=0;i<=5;i++){const v=lo+(hi-lo)*i/5;
     s+=`<text x="${PL-6}" y="${y(v)+3}" text-anchor="end" class="lg-s">$${n(v,0)}</text>`;}
   s+=`<line x1="${PL}" x2="${PL}" y1="${PT}" y2="${VH-PB}" stroke="#252b36"/>`;
+  /* 右側幼密度 profile（輔助，唔係主圖） */
+  const bx0=PR+6;
+  s+=`<line x1="${bx0}" x2="${bx0}" y1="${PT}" y2="${VH-PB}" stroke="#252b36" stroke-opacity=".6"/>`;
+  for(let i=0;i<nBuckets;i++){
+    const b=buckets[i]; const tot=b.long+b.short; if(tot<=0) continue;
+    const yTop=y(lo+(i+1)*bw), yBot=y(lo+i*bw);
+    const h=Math.max(1,yBot-yTop-0.4), yy=yTop+0.2;
+    const w=(tot/maxB)*PROF;
+    const wL=tot>0?(b.long/tot)*w:0, wS=w-wL;
+    if(wL>0.35) s+=`<rect x="${bx0}" y="${yy}" width="${wL}" height="${h}" fill="#2fbf71" fill-opacity=".38"><title>多 ${usd(b.long)} · $${n(lo+i*bw,0)}–$${n(lo+(i+1)*bw,0)}</title></rect>`;
+    if(wS>0.35) s+=`<rect x="${bx0+wL}" y="${yy}" width="${wS}" height="${h}" fill="#ef5b5b" fill-opacity=".38"><title>空 ${usd(b.short)} · $${n(lo+i*bw,0)}–$${n(lo+(i+1)*bw,0)}</title></rect>`;
+  }
+  s+=`<text x="${bx0}" y="${VH-6}" class="lg-s">密度</text>`;
   s+=`<line x1="${PL}" x2="${PR}" y1="${my}" y2="${my}" stroke="#f0b429" stroke-dasharray="4 4"/>`;
   s+=`<text x="${PL+4}" y="${my-5}" text-anchor="start" class="lg-mark">現價 $${n(mark,0)}</text>`;
-  /* 標籤放喺固定右欄（x=PR+10）；優先標最大名目（由大到細排），同位置 15px 內唔重複標 */
+  /* 標籤放喺密度條右側；優先標最大名目，同位置 15px 內唔重複標 */
   const labeled=new Set();
   const usedYs=[];
   for(const r of show.slice().sort((a,b)=>b.notional-a.notional)){
-    const yy=y(r.liq);
+    const yy=y(r.liq)+(yJitter.get(r.addr+"|"+r.liq)||0);
     if(usedYs.some(v=>Math.abs(v-yy)<15)) continue;
     usedYs.push(yy); labeled.add(r.addr);
   }
   for(const r of show){
-    const yy=y(r.liq), col=r.side==="long"?"#2fbf71":"#ef5b5b";
+    const j=yJitter.get(r.addr+"|"+r.liq)||0;
+    const yy=y(r.liq)+j, col=r.side==="long"?"#2fbf71":"#ef5b5b";
     const xe=x(r.notional);
     const rad=Math.max(3,Math.sqrt(r.notional/maxN)*11);
-    s+=`<line x1="${PL}" y1="${yy}" x2="${xe}" y2="${yy}" stroke="${col}" stroke-width="1.4" stroke-opacity=".7"/>`;
-    s+=`<circle cx="${xe}" cy="${yy}" r="${rad}" fill="${col}"><title>${esc(r.short)} ${r.side==="long"?"多":"空"} · ${usd(r.notional)} · 清算 $${n(r.liq,0)} · 距離 ${(r.adv*100).toFixed(1)}%</title></circle>`;
+    s+=`<line x1="${PL}" y1="${yy}" x2="${xe}" y2="${yy}" stroke="${col}" stroke-width="1.4" stroke-opacity=".75"/>`;
+    s+=`<circle cx="${xe}" cy="${yy}" r="${rad}" fill="${col}" fill-opacity=".92"><title>${esc(r.short)} ${r.side==="long"?"多":"空"} · ${usd(r.notional)} · 清算 $${n(r.liq,0)} · 距離 ${(r.adv*100).toFixed(1)}%</title></circle>`;
     if(labeled.has(r.addr)){
       const tail=String(r.addr||"").slice(-4);
-      s+=`<text x="${PR+24}" y="${yy+3}" class="lg-s">${r.adv<=0?"已達/超越":(r.adv*100).toFixed(1)+"%"} · ${usd(r.notional)} · ..${esc(tail)}</text>`;
+      s+=`<text x="${LABX}" y="${yy+3}" class="lg-s">${r.adv<=0?"已達/超越":(r.adv*100).toFixed(1)+"%"} · ${usd(r.notional)} · ..${esc(tail)}</text>`;
     }
   }
   s+=`</svg>`;
   box.innerHTML=s;
 }
+
 let ladMode="h";
 function renderLadder(){ if(ladMode==="h") return renderLadderH(); return renderLadderV(); }
 document.querySelectorAll("button[data-m]").forEach(b=>b.onclick=()=>{
