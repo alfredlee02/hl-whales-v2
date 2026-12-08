@@ -541,6 +541,12 @@ function nicePriceTicks(lo,hi,target){
   return best?best.ticks:[];
 }
 
+/* 左價軸標籤用千做單位：48000 → 48k；非整千先留一位小數（42500 → 42.5k）。只影響左邊刻度。 */
+function fmtAxisK(v){
+  const k=v/1000;
+  return (Math.abs(k-Math.round(k))<1e-6?String(Math.round(k)):k.toFixed(1))+"k";
+}
+
 function renderLadderH(){
   const box=document.getElementById("ladder"); if(!box) return;
   box.className="ladder hmode";
@@ -645,7 +651,7 @@ function renderLadderH(){
     const nearMark=Math.abs(gy-my)<11; /* 太近現價虛線：格線照畫，左邊數字唔重複 */
     s+=`<line x1="${PL}" x2="${PR}" y1="${gy.toFixed(1)}" y2="${gy.toFixed(1)}" stroke="#8a92a2" stroke-opacity=".08"/>`;
     if(nearMark) continue;
-    s+=`<text x="${PL-6}" y="${(gy+3).toFixed(1)}" text-anchor="end" class="lg-s">$${n(v,0)}</text>`;
+    s+=`<text x="${PL-6}" y="${(gy+3).toFixed(1)}" text-anchor="end" class="lg-s">${fmtAxisK(v)}</text>`;
   }
   s+=`<line x1="${PL}" x2="${PL}" y1="${PT}" y2="${plotBottom}" stroke="#252b36"/>`;
   s+=`<line x1="${PL}" x2="${PR}" y1="${plotBottom}" y2="${plotBottom}" stroke="#252b36"/>`;
