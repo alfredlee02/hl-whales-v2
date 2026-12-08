@@ -516,6 +516,31 @@ function renderLadderV(){
   box.innerHTML=s;
 }
 /* 橫向版：X=時間（HL BTC 15m 走勢底圖），Y=價格（跟近場走勢）；圖內清算 = 淡水平線 + 近右緣圓點 */
+/* 左價軸整齊刻度：揀 1/2/2.5/5 × 10^k 嘅 step，tick = step 倍數，全部落喺 [lo,hi] 內；
+   喺 3–7 個之內揀最接近 target 嘅一組（同分優先 1/2/5 級距）。唔改 Y 域。 */
+function nicePriceTicks(lo,hi,target){
+  if(!Number.isFinite(lo)||!Number.isFinite(hi)||!(hi>lo)) return [];
+  target=target||5;
+  const span=hi-lo, e0=Math.floor(Math.log10(span/target));
+  const cands=new Set();
+  for(let e=e0-1;e<=e0+2;e++) for(const m of [1,2,2.5,5,10]) cands.add(m*Math.pow(10,e));
+  let best=null;
+  for(const step of [...cands].sort((a,b)=>a-b)){
+    if(!(step>0)) continue;
+    const k0=Math.ceil(lo/step-1e-9), k1=Math.floor(hi/step+1e-9);
+    const cnt=k1-k0+1;
+    if(cnt<2) continue;
+    const mant=step/Math.pow(10,Math.floor(Math.log10(step)+1e-9));
+    const is25=Math.abs(mant-2.5)<1e-6;
+    const score=Math.abs(cnt-target)+(is25?0.25:0)+(cnt<3?3:0)+(cnt>7?3:0);
+    if(!best||score<best.score-1e-9){
+      const ticks=[]; for(let k=k0;k<=k1;k++) ticks.push(+(k*step).toPrecision(12));
+      best={score,ticks};
+    }
+  }
+  return best?best.ticks:[];
+}
+
 function renderLadderH(){
   const box=document.getElementById("ladder"); if(!box) return;
   box.className="ladder hmode";
@@ -545,7 +570,7 @@ function renderLadderH(){
   const cw=Math.round(box.clientWidth||0);
   const VW=Math.max(300,cw||720);
   const narrow=VW<520;
-  const PL=narrow?50:60;
+  const PL=narrow?54:60; /* 左邊留位俾千分位價軸標籤（$100,000） */
   const PR=VW-(narrow?10:14);
   const PT=narrow?34:36, PB=26;
   const VOL_BAND=narrow?52:62; /* 量柱獨立喺價格區下面，唔蓋清算線 */
@@ -614,11 +639,12 @@ function renderLadderH(){
     s+=`<text x="${PL}" y="28" class="lg-s">HL BTC perp 15m · ${fmtAxisTime(candles[0].t)} → ${fmtAxisTime(candles[candles.length-1].t)}（香港時間）</text>`;
   }
 
-  /* 極淡水平格線 + 左價軸 */
-  for(let i=0;i<=4;i++){
-    const v=lo+(hi-lo)*i/4;
+  /* 極淡水平格線 + 左價軸：整齊價位（如 42,000 / 44,000 / 46,000） */
+  for(const v of nicePriceTicks(lo,hi,narrow?4:5)){
     const gy=y(v);
+    const nearMark=Math.abs(gy-my)<11; /* 太近現價虛線：格線照畫，左邊數字唔重複 */
     s+=`<line x1="${PL}" x2="${PR}" y1="${gy.toFixed(1)}" y2="${gy.toFixed(1)}" stroke="#8a92a2" stroke-opacity=".08"/>`;
+    if(nearMark) continue;
     s+=`<text x="${PL-6}" y="${(gy+3).toFixed(1)}" text-anchor="end" class="lg-s">$${n(v,0)}</text>`;
   }
   s+=`<line x1="${PL}" x2="${PL}" y1="${PT}" y2="${plotBottom}" stroke="#252b36"/>`;
