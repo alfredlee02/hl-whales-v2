@@ -134,7 +134,7 @@
     </div>
     <div class="ladder" id="ladder"></div>
     <div class="dist" id="dist"></div>
-    <div class="foot">橫向底圖 = HL BTC perp 15m 走勢（面積線 + 底部成交量）；淡色水平線 + 圓點 = 名單同樣本嘅真實<b>清算價</b>（圓點大細 ∝ √名目，綠 = 多、紅 = 空），唔係全市場估計。價軸跟近場走勢，落喺圖外嘅遠清算唔畫，只喺上面計數。黃色虛線 = 現價。直向仍係逐倉明細。距離 = 不利方向要郁幾多 % 先到清算價（負數 = 已達/超越估計）。<br>
+    <div class="foot">橫向底圖 = HL BTC perp 15m 走勢（面積線 + 底部成交量）；淡色水平線 + 圓點 = 名單同樣本嘅真實<b>清算價</b>（圓點大細 ∝ √名目，綠 = 多、紅 = 空），唔係全市場估計。橫向價軸跟近場走勢，並自動包 ±15% 內最近幾條清算（最多 desktop 8／手機 6 條）；超出價軸嘅遠清算唔畫，只喺上面計數。黃色虛線 = 現價。直向仍係逐倉明細。距離 = 不利方向要郁幾多 % 先到清算價（負數 = 已達/超越估計）。<br>
       資料源：300 名單 + aggregator 最大倉位（按地址去重）；top-12 有 live 覆蓋。</div>
   </div>
 
@@ -555,23 +555,46 @@ function renderLadderH(){
   const VH=plotBottom+PB;
   const plotH=priceH;
 
-  /* Y 主域：可見 K 線 high/low ∪ mark（冇 K 線就 mark ±6%），再加 pad */
-  let hi=mark, lo=mark;
+  /* Y 主域：近場 K 線 high/low ∪ mark（冇 K 線就 mark ±6%），再自動包 ±15% 內最近／最大幾條清算 */
+  const CAP=0.15;                 /* 清算最多擴到 mark ±15% */
+  const PACK_N=narrow?6:8;        /* 最多包幾條清算（手機少啲） */
+  const SIMILAR=0.005;            /* 距離差 <0.5 個百分點當「差唔多」，改比名目 */
+  let candleHi=mark, candleLo=mark;
   if(hasPx){
     for(const c of candles){
-      if(Number.isFinite(c.h)&&c.h>hi) hi=c.h;
-      if(Number.isFinite(c.l)&&c.l<lo) lo=c.l;
+      if(Number.isFinite(c.h)&&c.h>candleHi) candleHi=c.h;
+      if(Number.isFinite(c.l)&&c.l<candleLo) candleLo=c.l;
     }
-    const pad=Math.max((hi-lo)*0.06, mark*0.003); hi+=pad; lo-=pad;
+    const pad=Math.max((candleHi-candleLo)*0.06, mark*0.003); candleHi+=pad; candleLo-=pad;
   }else{
-    hi=mark*1.06; lo=mark*0.94;
+    candleHi=mark*1.06; candleLo=mark*0.94;
+  }
+  const distOf=r=>Math.abs(r.liq-mark)/mark;
+  const packed=show
+    .filter(r=>Number.isFinite(r.liq)&&r.liq>0&&distOf(r)<=CAP)
+    .sort((a,b)=>{
+      const da=distOf(a), db=distOf(b);
+      if(Math.abs(da-db)>=SIMILAR) return da-db;
+      return (b.notional||0)-(a.notional||0);
+    })
+    .slice(0,PACK_N);
+  let packLo=mark, packHi=mark;
+  for(const r of packed){ if(r.liq<packLo) packLo=r.liq; if(r.liq>packHi) packHi=r.liq; }
+  packLo=Math.max(packLo,mark*(1-CAP));
+  packHi=Math.min(packHi,mark*(1+CAP));
+  let lo=Math.min(candleLo,packLo), hi=Math.max(candleHi,packHi);
+  if(packed.length){
+    /* 少少 pad 令最外嗰條清算唔黐邊；唔為咗 CAP 裁走 candle 域 */
+    const pad2=Math.max((hi-lo)*0.03, mark*0.002);
+    lo=Math.min(candleLo, Math.max(lo-pad2, mark*(1-CAP-0.01)));
+    hi=Math.max(candleHi, Math.min(hi+pad2, mark*(1+CAP+0.01)));
   }
   const inChart=show.filter(r=>r.liq>=lo&&r.liq<=hi);
   const offN=show.length-inChart.length;
   if(note){
     note.textContent="符合 "+rows.length+" 條"
       +(show.length<rows.length?" · 顯示 "+show.length+" 條":"")
-      +" · 圖內 "+inChart.length+" · 圖外 "+offN+"（價軸跟近場走勢）";
+      +" · 圖內 "+inChart.length+" · 圖外 "+offN+"（價軸跟近場＋包近清算）";
   }
 
   const yPad=12;
