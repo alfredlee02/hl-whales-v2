@@ -759,11 +759,24 @@ function renderDist(){
   if(el) el.onchange=()=>{ renderLadder(); renderDist(); };
 });
 
+/* 快照數據：優先用原版 hl-whales 嘅快照（外部每 ~15 分鐘更新），攞唔到先用 v2 自己嘅 data/。 */
+const SRC_PRIMARY="../hl-whales/data/", SRC_FALLBACK="data/";
+async function fetchJsonFrom(urls,t){
+  let err=null;
+  for(const u of urls){
+    try{
+      const res=await fetch(u+"?t="+t,{cache:"no-store"});
+      if(!res.ok) throw new Error("HTTP "+res.status+" "+u);
+      return await res.json();
+    }catch(e){ err=e; }
+  }
+  throw err;
+}
 async function load(){
   try{
     const t=Date.now();
-    R=await (await fetch("data/radar.json?t="+t,{cache:"no-store"})).json();
-    try{ W=await (await fetch("data/whales.json?t="+t,{cache:"no-store"})).json(); }catch(e){ W=null; }
+    R=await fetchJsonFrom([SRC_PRIMARY+"radar.json", SRC_FALLBACK+"radar.json"],t);
+    try{ W=await fetchJsonFrom([SRC_PRIMARY+"whales.json", SRC_FALLBACK+"whales.json"],t); }catch(e){ W=null; }
     render();
   }catch(e){
     document.getElementById("gen").innerHTML='<span class="dn">載入失敗：'+e+'</span>';
