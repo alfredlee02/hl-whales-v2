@@ -759,26 +759,23 @@ function renderDist(){
   if(el) el.onchange=()=>{ renderLadder(); renderDist(); };
 });
 
-/* 快照數據：優先用原版 hl-whales 嘅快照（外部每 ~15 分鐘更新），攞唔到先用 v2 自己嘅 data/。 */
-const SRC_PRIMARY="../hl-whales/data/", SRC_FALLBACK="data/";
-async function fetchJsonFrom(urls,t){
-  let err=null;
-  for(const u of urls){
-    try{
-      const res=await fetch(u+"?t="+t,{cache:"no-store"});
-      if(!res.ok) throw new Error("HTTP "+res.status+" "+u);
-      return await res.json();
-    }catch(e){ err=e; }
-  }
-  throw err;
+/* 快照數據：只用 v2 自己 repo 嘅 data/（由 v2 自己嘅 whales-data workflow / scripts 產生）。
+   唔讀任何其他 repo。讀唔到就顯示載入失敗。 */
+const SRC="data/";
+async function fetchJson(name,t){
+  const u=SRC+name;
+  const res=await fetch(u+"?t="+t,{cache:"no-store"});
+  if(!res.ok) throw new Error("HTTP "+res.status+" "+u);
+  return await res.json();
 }
 async function load(){
   try{
     const t=Date.now();
-    R=await fetchJsonFrom([SRC_PRIMARY+"radar.json", SRC_FALLBACK+"radar.json"],t);
-    try{ W=await fetchJsonFrom([SRC_PRIMARY+"whales.json", SRC_FALLBACK+"whales.json"],t); }catch(e){ W=null; }
+    R=await fetchJson("radar.json",t);
+    W=await fetchJson("whales.json",t);
     render();
   }catch(e){
+    R=null; W=null;
     document.getElementById("gen").innerHTML='<span class="dn">載入失敗：'+e+'</span>';
   }
 }
